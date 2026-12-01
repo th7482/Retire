@@ -1,7 +1,7 @@
 // 退休投資：UI 與儲存
 import { DEFAULTS, mAdd, mDiff, simulate, percentile, reforecast, scenarios, CANDIDATES } from './model.js';
 
-const VERSION = '1.1.0';
+const VERSION = '1.1.1';
 const KEY = 'retire.v1';
 const PKEY = 'retire.prices';
 const HOLD_DEFAULT = { '009826': 0, '00865B': 0 };
@@ -386,4 +386,17 @@ window.addEventListener('hashchange', route);
 $('ver').textContent = VERSION;
 recompute(); fillSettings(); resetForm(); renderAll(); route();
 fetchPrices(true);
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+// 註冊 service worker；偵測到新版時自動重新整理一次，App 回到前景時檢查更新
+if ('serviceWorker' in navigator) {
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadController && !reloaded) { reloaded = true; location.reload(); }
+  });
+  navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(reg => {
+    reg.update().catch(() => {});
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') reg.update().catch(() => {});
+    });
+  }).catch(() => {});
+}

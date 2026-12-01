@@ -1,10 +1,11 @@
 // Service worker：離線快取。
 // 發布更動後請把 CACHE 的版本號加 1（bump CACHE when releasing changes）。
-const CACHE = 'retire-v2';
+const CACHE = 'retire-v3';
 const SHELL = ['./', './index.html', './style.css', './app.js', './model.js', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
 
+// 安裝時用 cache:'reload' 略過瀏覽器 HTTP 快取，確保抓到新版
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
