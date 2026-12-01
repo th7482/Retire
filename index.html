@@ -24,6 +24,7 @@
       <h1 id="title">—</h1>
       <p class="lede" id="lede"></p>
     </header>
+    <div class="card" id="mv"></div>
     <div class="kpis">
       <div class="kpi"><b id="k1">—</b><span>累計投入</span></div>
       <div class="kpi"><b id="k2">—</b><span>最新市值</span></div>
@@ -52,6 +53,7 @@
       <label>月份<input type="month" id="fm" required></label>
       <label>本月投入金額（元）<input type="number" id="fa" inputmode="numeric" min="0" step="100" required></label>
       <label>投入後帳戶總市值（元，可留空）<input type="number" id="fv" inputmode="numeric" min="0" step="100"></label>
+      <div class="note" id="fnote" hidden></div>
       <button type="submit" class="btn">儲存這筆紀錄</button>
       <div class="msg" id="msg" role="status"></div>
     </form>
@@ -75,12 +77,14 @@
       <label>目前年齡<input type="number" id="s_age" inputmode="numeric" min="18" max="80"></label>
       <label>退休年齡<input type="number" id="s_ret" inputmode="numeric" min="30" max="85"></label>
       <label>股票比重（%）<input type="number" id="s_eq" inputmode="numeric" min="0" max="100" step="5"></label>
-      <label>勞保年金／月（元）<input type="number" id="s_laborIns" inputmode="numeric" min="0" step="100"></label>
+      <label>勞保年金／月（元）<input type="number" id="s_laborIns" inputmode="numeric" min="0" step="1"></label>
       <label>勞保請領年齡<input type="number" id="s_laborInsAge" inputmode="numeric" min="55" max="75"></label>
-      <label>勞退月退休金（元）<input type="number" id="s_laborPension" inputmode="numeric" min="0" step="100"></label>
+      <label>勞退月退休金（元）<input type="number" id="s_laborPension" inputmode="numeric" min="0" step="1"></label>
       <label>勞退請領年齡<input type="number" id="s_laborPensionAge" inputmode="numeric" min="55" max="75"></label>
       <label>每月生活費（元，今日幣值）<input type="number" id="s_expense" inputmode="numeric" min="0" step="1000"></label>
       <label>通膨率（%）<input type="number" id="s_inflation" inputmode="decimal" min="0" max="10" step="0.1"></label>
+      <h2>持有股數</h2>
+      <div id="holdBox"></div>
       <button type="submit" class="btn">儲存設定</button>
       <div class="msg" id="smsg" role="status"></div>
     </form>

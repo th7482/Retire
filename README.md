@@ -19,6 +19,14 @@
 3. commit 並 push。
 4. 在 iPhone 上完全關閉 App 後重新開啟（必要時再開一次）即可載入新版。
 
+## 每日收盤價
+
+`.github/workflows/prices.yml`（「更新收盤價」）在台北時間週一至週五 14:40 與 16:10 自動執行 `scripts/fetch_prices.py`，依序嘗試證交所、櫃買中心、Yahoo 取得 `tickers.json` 內各代號的收盤價，寫入 `prices.json` 並自動 commit。App 開啟時讀取 `prices.json`，搭配「設定 → 持有股數」計算今日市值，並自動帶入「記一筆」的帳戶市值。
+
+- 手動執行：GitHub 儲存庫 Actions → 更新收盤價 → Run workflow。
+- 更改追蹤的代號：編輯 `tickers.json`（例如 `["009826", "00865B"]`）後 push。
+- 抓取失敗的代號會沿用 `prices.json` 內舊資料；離線時 App 顯示上次取得的收盤價。
+
 ## 備份建議
 
 資料只存在這支手機的瀏覽器儲存空間，清除網站資料、換手機或刪除主畫面 App 都可能遺失。請到「設定 → 匯出備份」，用分享選單存到「檔案」或 iCloud，建議每月記完後備份一次。換機時用「匯入備份」還原。
@@ -29,6 +37,7 @@
 - `style.css`：樣式（淺色／深色模式）
 - `app.js`：介面、儲存、備份
 - `model.js`：純函式模型（模擬、百分位、重新預測、情境比較）
+- `tickers.json`、`prices.json`、`scripts/fetch_prices.py`：每日收盤價（`scripts/test_fetch_prices.py` 為離線單元測試）
 - `sw.js`：離線快取（Service Worker）
 - `manifest.webmanifest`：PWA 設定
 - `make_icons.py`：產生圖示（需 Pillow），輸出 `icon-180/192/512.png`

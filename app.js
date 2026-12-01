@@ -1,8 +1,10 @@
 // 退休投資：UI 與儲存
 import { DEFAULTS, mAdd, mDiff, simulate, percentile, reforecast, scenarios, CANDIDATES } from './model.js';
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const KEY = 'retire.v1';
+const PKEY = 'retire.prices';
+const HOLD_DEFAULT = { '009826': 0, '00865B': 0 };
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const wan = v => (v / 1e4).toLocaleString('zh-TW', { maximumFractionDigits: Math.abs(v) < 1e6 ? 1 : 0 }) + ' 萬';
@@ -16,6 +18,12 @@ function cleanSettings(o) {
   for (const k of Object.keys(DEFAULTS)) {
     if (k === 'start') { if (isYM(o?.start)) s.start = o.start; }
     else if (Number.isFinite(Number(o?.[k])) && o[k] !== null && o[k] !== '') s[k] = Number(o[k]);
+  }
+  s.holdings = { ...HOLD_DEFAULT };
+  if (o?.holdings && typeof o.holdings === 'object') {
+    for (const [c, n] of Object.entries(o.holdings)) {
+      if (/^[0-9A-Za-z]{1,10}$/.test(c) && n !== null && n !== '' && Number.isFinite(Number(n)) && Number(n) >= 0) s.holdings[c.toUpperCase()] = Math.floor(Number(n));
+    }
   }
   return s;
 }
@@ -91,8 +99,64 @@ function renderOverview() {
   $('lede').textContent = `悲觀到樂觀（P10–P90）：${wan(F.p10[F.n - 1])} 到 ${wan(F.p90[F.n - 1])}。以 4% 提領，中位數約每月可領 ${yen(end * .04 / 12)} 元（名目金額）。`
     + (RF ? `由最新紀錄（${RF.m}）重新預測，${s.ret} 歲中位數約 ${wan(RF.p50[RF.p50.length - 1])}。` : '');
   $('lgRf').hidden = !RF;
+  renderMV();
   draw();
   scheduleScenarios();
+}
+
+/* ---------- 收盤價與今日市值 ---------- */
+let prices = (() => {
+  try { const o = JSON.parse(localStorage.getItem(PKEY) || 'null'); if (o && o.quotes && typeof o.quotes === 'object') return o; } catch (e) { /* 忽略 */ }
+  return { updated: null, quotes: {} };
+})();
+let lastFetch = 0;
+const num = v => (typeof v === 'number' && Number.isFinite(v)) ? v : null;
+const quoteList = () => Object.entries(prices.quotes || {}).filter(([, q]) => q && num(q.close) != null);
+function marketValue() {
+  const h = state.settings.holdings, list = quoteList();
+  if (!list.length) return null;
+  let total = 0, any = false, date = '';
+  for (const [c, q] of list) {
+    const n = Number(h[c]) || 0;
+    if (n > 0) any = true;
+    total += n * q.close;
+    if (typeof q.date === 'string' && q.date > date) date = q.date;
+  }
+  return { total, any, date };
+}
+function renderMV() {
+  const box = $('mv'), list = quoteList(), mv = marketValue(), h = state.settings.holdings;
+  if (!list.length) { box.innerHTML = '<h2>今日市值</h2><div class="note">尚無收盤價資料（每個交易日下午自動更新）</div>'; return; }
+  let html = '<h2>今日市值</h2><div class="mvl">';
+  for (const [c, q] of list) {
+    const ch = num(q.change), n = Number(h[c]) || 0;
+    const cls = ch == null || ch === 0 ? '' : ch > 0 ? 'up' : 'dn';
+    const chTxt = ch == null ? '—' : (ch > 0 ? '▲ ' : ch < 0 ? '▼ ' : '－ ') + Math.abs(ch).toFixed(2);
+    html += `<div class="mvr"><div class="mvn"><b>${esc(c)}</b> ${esc(q.name || '')}</div>`
+      + `<div class="mvp">收盤 <b>${q.close.toFixed(2)}</b> <span class="${cls}">${chTxt}</span></div>`
+      + `<div class="mvs">${yen(n)} 股　市值 <b>${yen(n * q.close)}</b> 元</div></div>`;
+  }
+  html += '</div>';
+  if (!mv.any) html += '<div class="note">到設定填入持有股數，就會自動計算市值</div>';
+  else {
+    const i = mDiff(state.settings.start, mv.date.slice(0, 7)), p = isYM(mv.date.slice(0, 7)) ? percentile(F, i, mv.total) : null;
+    html += `<div class="mvt">合計市值 <b>${yen(mv.total)}</b> 元</div><div class="note">位於預測第 ${p ?? '—'} 百分位</div>`;
+  }
+  html += `<div class="note">收盤價日期 ${esc(mv.date || '—')}</div>`;
+  box.innerHTML = html;
+}
+async function fetchPrices(force) {
+  if (!force && Date.now() - lastFetch < 600000) return;
+  lastFetch = Date.now();
+  try {
+    const res = await fetch('./prices.json', { cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const o = await res.json();
+    if (!o || typeof o.quotes !== 'object' || !o.quotes || !Object.keys(o.quotes).length) return;
+    prices = { updated: o.updated ?? null, quotes: o.quotes };
+    try { localStorage.setItem(PKEY, JSON.stringify(prices)); } catch (e) { /* 忽略 */ }
+    renderMV(); fillHoldings(); autoFillValue();
+  } catch (e) { /* 離線或檔案不存在：沿用上次的收盤價 */ }
 }
 
 // 情境比較：延後到畫面顯示後再算，並依設定快取
@@ -191,7 +255,7 @@ $('rows').addEventListener('click', async e => {
   } else if (ed) {
     const r = state.rec.find(x => x.m === ed.dataset.edit); if (!r) return;
     $('fm').value = r.m; $('fa').value = r.a; $('fv').value = r.v ?? '';
-    $('addTitle').textContent = '編輯紀錄'; $('msg').textContent = '';
+    $('addTitle').textContent = '編輯紀錄'; $('msg').textContent = ''; $('fnote').hidden = true; autoVal = null;
     location.hash = '#add';
   }
 });
@@ -202,6 +266,15 @@ function resetForm() {
   $('fm').value = last ? mAdd(last.m, 1) : curMonth();
   $('fa').value = state.settings.plan; $('fv').value = '';
   $('addTitle').textContent = '記一筆'; $('msg').textContent = '';
+  autoVal = null; autoFillValue();
+}
+let autoVal = null;
+function autoFillValue() {
+  const note = $('fnote'), mv = marketValue();
+  if ($('addTitle').textContent === '編輯紀錄' || !mv || !mv.any || !mv.date) { if (autoVal == null) note.hidden = true; return; }
+  if ($('fv').value !== '' && $('fv').value !== String(autoVal)) return; // 使用者已自行輸入
+  autoVal = Math.round(mv.total); $('fv').value = autoVal;
+  note.textContent = `已依 ${mv.date} 收盤價自動帶入，可修改`; note.hidden = false;
 }
 $('f').addEventListener('submit', e => {
   e.preventDefault();
@@ -219,11 +292,28 @@ function fillSettings() {
   const s = state.settings;
   for (const k of NUM) $('s_' + k).value = s[k];
   $('s_start').value = s.start; $('s_inflation').value = +(s.inflation * 100).toFixed(2);
+  fillHoldings();
+}
+function fillHoldings() {
+  const box = $('holdBox'), h = state.settings.holdings;
+  const cur = {}; for (const el of box.querySelectorAll('input')) cur[el.dataset.code] = el.value;
+  const codes = [...new Set([...Object.keys(prices.quotes || {}), ...Object.keys(h)])];
+  box.textContent = '';
+  for (const c of codes) {
+    const lab = document.createElement('label'), inp = document.createElement('input');
+    const nm = prices.quotes?.[c]?.name;
+    lab.append(`${c}${nm ? ' ' + nm : ''}（股）`);
+    inp.type = 'number'; inp.inputMode = 'numeric'; inp.min = '0'; inp.step = '1'; inp.dataset.code = c;
+    inp.value = cur[c] !== undefined ? cur[c] : (h[c] ?? 0);
+    lab.append(inp); box.append(lab);
+  }
 }
 $('sf').addEventListener('submit', e => {
   e.preventDefault();
   const o = {};
   for (const k of NUM) { if ($('s_' + k).value === '') { $('smsg').textContent = '請填寫所有欄位'; return; } o[k] = Number($('s_' + k).value); }
+  o.holdings = {};
+  for (const el of $('holdBox').querySelectorAll('input')) { if (el.value !== '' && !(Number(el.value) >= 0)) { $('smsg').textContent = '持有股數需為 0 以上的數字'; return; } o.holdings[el.dataset.code] = el.value === '' ? 0 : Number(el.value); }
   o.start = $('s_start').value; o.inflation = Number($('s_inflation').value) / 100;
   if (!isYM(o.start) || $('s_inflation').value === '') { $('smsg').textContent = '請填寫起始月份與通膨率'; return; }
   if (o.ret <= o.age) { $('smsg').textContent = '退休年齡要大於目前年齡'; return; }
@@ -286,7 +376,7 @@ function route() {
   for (const el of document.querySelectorAll('.view')) el.hidden = el.dataset.view !== v;
   for (const a of document.querySelectorAll('.tabbar a')) { const on = a.dataset.tab === v; a.classList.toggle('on', on); on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); }
   window.scrollTo(0, 0);
-  if (v === 'overview') { draw(); scheduleScenarios(); }
+  if (v === 'overview') { draw(); scheduleScenarios(); fetchPrices(false); }
 }
 // 離開「編輯」狀態：從別的分頁點進「記一筆」時重置表單
 document.querySelector('.tabbar [data-tab="add"]').addEventListener('click', () => { if ($('addTitle').textContent === '編輯紀錄') resetForm(); });
@@ -295,4 +385,5 @@ window.addEventListener('hashchange', route);
 /* ---------- 啟動 ---------- */
 $('ver').textContent = VERSION;
 recompute(); fillSettings(); resetForm(); renderAll(); route();
+fetchPrices(true);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
