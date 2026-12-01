@@ -3,6 +3,7 @@
 import json
 import re
 import sys
+import time
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -11,6 +12,9 @@ ROOT = Path(__file__).resolve().parent.parent
 TWSE_URL = "https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL"
 TPEX_URL = "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes"
 YAHOO_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{code}{suffix}?range=5d&interval=1d"
+STOCK_DAY_URL = "https://www.twse.com.tw/exchangeReport/STOCK_DAY?response=json&date={ym}01&stockNo={code}"
+MIN_HISTORY = 60
+BACKFILL_MONTHS = 4  # 本月 + 前 3 個月
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/124.0 Safari/537.36")
 
@@ -144,6 +148,102 @@ def run(codes, previous, fetcher):
     return quotes, failed
 
 
+def parse_stock_day(payload):
+    """解析證交所個股月成交資料，回傳 {YYYY-MM-DD: 收盤價}；格式不符回傳 {}。"""
+    out = {}
+    if not isinstance(payload, dict):
+        return out
+    fields, data = payload.get("fields"), payload.get("data")
+    if not isinstance(fields, list) or not isinstance(data, list):
+        return out
+    try:
+        di = next(i for i, f in enumerate(fields) if "日期" in str(f))
+        ci = next(i for i, f in enumerate(fields) if "收盤價" in str(f))
+    except StopIteration:
+        return out
+    for row in data:
+        try:
+            d, c = parse_date(row[di]), parse_number(row[ci])
+        except (IndexError, TypeError):
+            continue
+        if d and c is not None:
+            out[d] = c
+    return out
+
+
+def recent_months(today, n=BACKFILL_MONTHS):
+    """從 today（date）起往前 n 個月的 YYYYMM 清單（舊到新）。"""
+    y, m, res = today.year, today.month, []
+    for _ in range(n):
+        res.append(f"{y}{m:02d}")
+        m -= 1
+        if m == 0:
+            y, m = y - 1, 12
+    return res[::-1]
+
+
+def merge_history(history, quotes):
+    """把各檔今日收盤寫入（覆蓋）history['prices'][code][date]。回傳是否有變動。"""
+    changed = False
+    prices = history.setdefault("prices", {})
+    for code, q in quotes.items():
+        if not isinstance(q, dict) or q.get("close") is None or not q.get("date"):
+            continue
+        d = prices.setdefault(code, {})
+        if d.get(q["date"]) != q["close"]:
+            d[q["date"]] = q["close"]
+            changed = True
+    return changed
+
+
+def backfill(history, codes, getter=http_json, today=None, sleep=time.sleep):
+    """資料不足 MIN_HISTORY 筆的代號，補抓近 4 個月；任何錯誤都只警告。回傳是否有變動。"""
+    today = today or datetime.now(timezone.utc).date()
+    changed, first = False, True
+    prices = history.setdefault("prices", {})
+    for code in codes:
+        d = prices.setdefault(code, {})
+        if len(d) >= MIN_HISTORY:
+            continue
+        for ym in recent_months(today):
+            if not first:
+                sleep(3)
+            first = False
+            try:
+                got = parse_stock_day(getter(STOCK_DAY_URL.format(ym=ym, code=code)))
+            except Exception as e:  # noqa: BLE001
+                print(f"警告：{code} {ym} 回補失敗：{e}", file=sys.stderr)
+                continue
+            if not got:
+                print(f"警告：{code} {ym} 無資料可回補（上櫃或尚無資料？）", file=sys.stderr)
+            for k, v in got.items():
+                if d.get(k) != v:
+                    d[k] = v
+                    changed = True
+    return changed
+
+
+def update_history(codes, quotes, path, getter=http_json):
+    try:
+        history = json.loads(path.read_text("utf-8"))
+        if not isinstance(history.get("prices"), dict):
+            raise ValueError("bad")
+    except (OSError, ValueError, AttributeError):
+        history = {"updated": None, "prices": {}}
+    changed = merge_history(history, quotes)
+    try:
+        changed = backfill(history, codes, getter) or changed
+    except Exception as e:  # noqa: BLE001
+        print(f"警告：歷史回補失敗：{e}", file=sys.stderr)
+    for code in history["prices"]:
+        history["prices"][code] = dict(sorted(history["prices"][code].items()))
+    if changed or not path.exists():
+        history["updated"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        path.write_text(json.dumps(history, ensure_ascii=False, indent=1) + "\n", "utf-8")
+        print("已更新 history.json")
+    return changed
+
+
 def main():
     codes = [str(c).strip().upper() for c in json.loads((ROOT / "tickers.json").read_text("utf-8"))]
     path = ROOT / "prices.json"
@@ -155,6 +255,10 @@ def main():
     if not quotes:
         print("錯誤：所有代號皆失敗且無舊資料", file=sys.stderr)
         return 1
+    try:
+        update_history(codes, quotes, ROOT / "history.json")
+    except Exception as e:  # noqa: BLE001
+        print(f"警告：history.json 更新失敗：{e}", file=sys.stderr)
     if previous and quotes == previous and path.exists():
         print("收盤價無變動，不重寫 prices.json")
         return 0

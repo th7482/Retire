@@ -113,3 +113,57 @@ export function scenarios(s, ages = [60, 65]) {
     return { R, ...nest, probs, c70: pick(.7), c90: pick(.9) };
   });
 }
+
+/* ---------- 定期定額推算（純函式） ---------- */
+export const AUTO_DEFAULTS = { enabled: true, day: 10, amounts: { '009826': 16000, '00865B': 4000 }, feeRate: 0.1425, feeDiscount: 1.0, feeMin: 1 };
+
+// history: {code: {'YYYY-MM-DD': close}}；base: {asOf, shares}；回傳依日期排序的買進清單
+export function derivePurchases(auto, base, history) {
+  const out = [];
+  if (!auto || !auto.enabled || !base || !/^\d{4}-\d{2}-\d{2}$/.test(base.asOf || '')) return out;
+  let latest = '';
+  for (const d of Object.values(history || {})) for (const k of Object.keys(d || {})) if (k > latest) latest = k;
+  if (!latest) return out;
+  const day = String(Math.min(28, Math.max(1, Math.floor(auto.day) || 1))).padStart(2, '0');
+  const dates = {};
+  for (const c of Object.keys(auto.amounts || {})) dates[c] = Object.keys(history?.[c] || {}).sort();
+  const last = latest.slice(0, 7);
+  for (let ym = base.asOf.slice(0, 7); ym <= last; ym = mAdd(ym, 1)) {
+    const target = `${ym}-${day}`;
+    for (const code of Object.keys(auto.amounts || {})) {
+      const amount = Number(auto.amounts[code]);
+      if (!(amount > 0)) continue;
+      const date = dates[code].find(d => d >= target);
+      if (!date || date <= base.asOf) continue; // 尚無資料（未來）或早於核對日
+      const close = history[code][date];
+      if (!(close > 0)) continue;
+      const fee = Math.max(Number(auto.feeMin) || 0, Math.round(amount * (Number(auto.feeRate) || 0) / 100 * (Number(auto.feeDiscount) || 0)));
+      const shares = Math.max(0, Math.floor((amount - fee) / close + 1e-9));
+      out.push({ ym, date, code, close, shares, fee, cost: shares * close + fee });
+    }
+  }
+  return out.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : a.code < b.code ? -1 : 1);
+}
+
+export function estimateHoldings(base, purchases) {
+  const h = { ...(base?.shares || {}) };
+  for (const p of purchases) h[p.code] = (Number(h[p.code]) || 0) + p.shares;
+  return h;
+}
+
+// 每個扣款月份一筆：{m, a, v}；v = 該月買進後的持股 × 當日收盤
+export function autoRecords(base, purchases, history) {
+  const hold = { ...(base?.shares || {}) }, byM = new Map();
+  for (const p of purchases) { if (!byM.has(p.ym)) byM.set(p.ym, []); byM.get(p.ym).push(p); }
+  const closeAt = (code, date) => {
+    let best = null;
+    for (const k of Object.keys(history?.[code] || {})) if (k <= date && (best === null || k > best)) best = k;
+    return best ? history[code][best] : 0;
+  };
+  return [...byM.keys()].sort().map(m => {
+    const ps = byM.get(m), ref = ps.reduce((x, p) => p.date > x ? p.date : x, '');
+    for (const p of ps) hold[p.code] = (Number(hold[p.code]) || 0) + p.shares;
+    const v = Object.entries(hold).reduce((t, [c, n]) => t + n * closeAt(c, ref), 0);
+    return { m, a: Math.round(ps.reduce((t, p) => t + p.cost, 0)), v: Math.round(v), auto: true };
+  });
+}

@@ -1,9 +1,10 @@
 // 退休投資：UI 與儲存
-import { DEFAULTS, mAdd, mDiff, simulate, percentile, reforecast, scenarios, CANDIDATES } from './model.js';
+import { DEFAULTS, mAdd, mDiff, simulate, percentile, reforecast, scenarios, CANDIDATES, AUTO_DEFAULTS, derivePurchases, estimateHoldings, autoRecords } from './model.js';
 
-const VERSION = '1.1.1';
+const VERSION = '1.2.0';
 const KEY = 'retire.v1';
 const PKEY = 'retire.prices';
+const HKEY = 'retire.history';
 const HOLD_DEFAULT = { '009826': 0, '00865B': 0 };
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -11,6 +12,34 @@ const wan = v => (v / 1e4).toLocaleString('zh-TW', { maximumFractionDigits: Math
 const yen = v => Math.round(v).toLocaleString('zh-TW');
 const curMonth = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
 const isYM = s => typeof s === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
+
+let prices = (() => {
+  try { const o = JSON.parse(localStorage.getItem(PKEY) || 'null'); if (o && o.quotes && typeof o.quotes === 'object') return o; } catch (e) { /* 忽略 */ }
+  return { updated: null, quotes: {} };
+})();
+let history = (() => {
+  try { const o = JSON.parse(localStorage.getItem(HKEY) || 'null'); if (o && o.prices && typeof o.prices === 'object') return o; } catch (e) { /* 忽略 */ }
+  return { updated: null, prices: {} };
+})();
+// 歷史收盤價 {code: {date: close}}，並併入 prices.json 的最新收盤
+function histMap() {
+  const out = {};
+  for (const [c, d] of Object.entries(history.prices || {})) {
+    if (!d || typeof d !== 'object') continue;
+    out[c] = {};
+    for (const [k, v] of Object.entries(d)) if (/^\d{4}-\d{2}-\d{2}$/.test(k) && typeof v === 'number' && v > 0) out[c][k] = v;
+  }
+  for (const [c, q] of Object.entries(prices.quotes || {})) {
+    if (q && typeof q.close === 'number' && q.close > 0 && /^\d{4}-\d{2}-\d{2}$/.test(q.date || '')) (out[c] ||= {})[q.date] = q.close;
+  }
+  return out;
+}
+function latestDate() {
+  let d = '';
+  for (const m of Object.values(histMap())) for (const k of Object.keys(m)) if (k > d) d = k;
+  return d;
+}
+const todayStr = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 
 /* ---------- 儲存 ---------- */
 function cleanSettings(o) {
@@ -25,6 +54,26 @@ function cleanSettings(o) {
       if (/^[0-9A-Za-z]{1,10}$/.test(c) && n !== null && n !== '' && Number.isFinite(Number(n)) && Number(n) >= 0) s.holdings[c.toUpperCase()] = Math.floor(Number(n));
     }
   }
+  const a = o?.auto && typeof o.auto === 'object' ? o.auto : {};
+  const nn = (v, d, lo, hi) => (v !== null && v !== '' && v !== undefined && Number.isFinite(Number(v)) && Number(v) >= lo && Number(v) <= hi) ? Number(v) : d;
+  s.auto = {
+    enabled: typeof a.enabled === 'boolean' ? a.enabled : AUTO_DEFAULTS.enabled,
+    day: Math.floor(nn(a.day, AUTO_DEFAULTS.day, 1, 28)),
+    amounts: { ...AUTO_DEFAULTS.amounts },
+    feeRate: nn(a.feeRate, AUTO_DEFAULTS.feeRate, 0, 100),
+    feeDiscount: nn(a.feeDiscount, AUTO_DEFAULTS.feeDiscount, 0, 1),
+    feeMin: nn(a.feeMin, AUTO_DEFAULTS.feeMin, 0, 1e6),
+  };
+  if (a.amounts && typeof a.amounts === 'object') {
+    for (const [c, n] of Object.entries(a.amounts)) if (/^[0-9A-Za-z]{1,10}$/.test(c) && n !== null && n !== '' && Number.isFinite(Number(n)) && Number(n) >= 0) s.auto.amounts[c.toUpperCase()] = Math.round(Number(n));
+  }
+  const hb = o?.holdingsBase;
+  if (hb && typeof hb === 'object' && hb.shares && typeof hb.shares === 'object') {
+    s.holdingsBase = { asOf: /^\d{4}-\d{2}-\d{2}$/.test(hb.asOf || '') ? hb.asOf : null, shares: {} };
+    for (const [c, n] of Object.entries(hb.shares)) if (/^[0-9A-Za-z]{1,10}$/.test(c) && n !== null && n !== '' && Number.isFinite(Number(n)) && Number(n) >= 0) s.holdingsBase.shares[c.toUpperCase()] = Math.floor(Number(n));
+  } else { // 舊資料：以目前持股建立核對基準
+    s.holdingsBase = { asOf: latestDate() || todayStr(), shares: { ...s.holdings } };
+  }
   return s;
 }
 function cleanRecs(a) {
@@ -32,7 +81,7 @@ function cleanRecs(a) {
   for (const r of Array.isArray(a) ? a : []) {
     if (!isYM(r?.m) || !Number.isFinite(Number(r.a))) continue;
     const v = r.v === null || r.v === undefined || r.v === '' ? null : Number(r.v);
-    map.set(r.m, { m: r.m, a: Number(r.a), v: Number.isFinite(v) ? v : null });
+    map.set(r.m, { m: r.m, a: Number(r.a), v: Number.isFinite(v) ? v : null, ...(r.auto === true ? { auto: true } : {}) });
   }
   return [...map.values()];
 }
@@ -105,10 +154,6 @@ function renderOverview() {
 }
 
 /* ---------- 收盤價與今日市值 ---------- */
-let prices = (() => {
-  try { const o = JSON.parse(localStorage.getItem(PKEY) || 'null'); if (o && o.quotes && typeof o.quotes === 'object') return o; } catch (e) { /* 忽略 */ }
-  return { updated: null, quotes: {} };
-})();
 let lastFetch = 0;
 const num = v => (typeof v === 'number' && Number.isFinite(v)) ? v : null;
 const quoteList = () => Object.entries(prices.quotes || {}).filter(([, q]) => q && num(q.close) != null);
@@ -137,13 +182,59 @@ function renderMV() {
       + `<div class="mvs">${yen(n)} 股　市值 <b>${yen(n * q.close)}</b> 元</div></div>`;
   }
   html += '</div>';
+  const b = state.settings.holdingsBase, a = state.settings.auto;
   if (!mv.any) html += '<div class="note">到設定填入持有股數，就會自動計算市值</div>';
   else {
     const i = mDiff(state.settings.start, mv.date.slice(0, 7)), p = isYM(mv.date.slice(0, 7)) ? percentile(F, i, mv.total) : null;
     html += `<div class="mvt">合計市值 <b>${yen(mv.total)}</b> 元</div><div class="note">位於預測第 ${p ?? '—'} 百分位</div>`;
   }
   html += `<div class="note">收盤價日期 ${esc(mv.date || '—')}</div>`;
+  if (a.enabled) {
+    html += `<div class="note">推算持股（上次核對 ${esc(b.asOf || '—')}，之後自動買進 ${estInfo.purchases.length} 次）</div>`;
+    const nd = nextDeduction(), amts = Object.entries(a.amounts).filter(([, n]) => n > 0).map(([c, n]) => `${esc(c)} ${yen(n)}`).join('、');
+    if (nd) html += `<div class="note">下次扣款：${esc(nd)}（預計 ${amts || '—'}；遇假日順延）</div>`;
+  }
+  if (b.asOf && (Date.now() - new Date(b.asOf + 'T00:00:00').getTime()) / 864e5 > 90) html += '<div class="note warn">建議打開券商 App 核對一次持股</div>';
   box.innerHTML = html;
+}
+// 依歷史收盤價推算持股與自動紀錄；回傳推算結果
+let estInfo = { purchases: [], holdings: {} };
+function syncAuto(save = true) {
+  const s = state.settings, hist = histMap();
+  const purchases = derivePurchases(s.auto, s.holdingsBase, hist);
+  const holdings = estimateHoldings(s.holdingsBase, purchases);
+  estInfo = { purchases, holdings };
+  let changed = JSON.stringify(s.holdings) !== JSON.stringify(holdings);
+  s.holdings = holdings;
+  for (const r of autoRecords(s.holdingsBase, purchases, hist)) {
+    const i = state.rec.findIndex(x => x.m === r.m);
+    if (i < 0) { state.rec.push(r); changed = true; }
+    else if (state.rec[i].auto === true && JSON.stringify(state.rec[i]) !== JSON.stringify(r)) { state.rec[i] = r; changed = true; }
+  }
+  if (changed && save) persist();
+  return changed;
+}
+async function fetchHistory() {
+  try {
+    const res = await fetch('./history.json', { cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const o = await res.json();
+    if (!o || typeof o.prices !== 'object' || !o.prices || !Object.keys(o.prices).length) return;
+    history = { updated: o.updated ?? null, prices: o.prices };
+    try { localStorage.setItem(HKEY, JSON.stringify(history)); } catch (e) { /* 忽略 */ }
+  } catch (e) { /* 離線：沿用上次的歷史 */ }
+}
+async function refreshData() {
+  await fetchHistory();
+  if (syncAuto()) { recompute(); resetFormIfIdle(); renderAll(); }
+  renderMV(); fillHoldings(); fillAuto(); autoFillValue();
+}
+function nextDeduction() {
+  const a = state.settings.auto; if (!a.enabled) return null;
+  const ld = latestDate() || todayStr(), dd = String(a.day).padStart(2, '0');
+  let ym = ld.slice(0, 7);
+  if (`${ym}-${dd}` <= ld) ym = mAdd(ym, 1);
+  return `${ym}-${dd}`;
 }
 async function fetchPrices(force) {
   if (!force && Date.now() - lastFetch < 600000) return;
@@ -155,7 +246,7 @@ async function fetchPrices(force) {
     if (!o || typeof o.quotes !== 'object' || !o.quotes || !Object.keys(o.quotes).length) return;
     prices = { updated: o.updated ?? null, quotes: o.quotes };
     try { localStorage.setItem(PKEY, JSON.stringify(prices)); } catch (e) { /* 忽略 */ }
-    renderMV(); fillHoldings(); autoFillValue();
+    await refreshData();
   } catch (e) { /* 離線或檔案不存在：沿用上次的收盤價 */ }
 }
 
@@ -240,7 +331,7 @@ new ResizeObserver(draw).observe(svg);
 function renderRecords() {
   const R = rows().reverse();
   $('rows').innerHTML = R.map(x => `<div class="it"><button class="main" data-edit="${esc(x.m)}" aria-label="編輯 ${esc(x.m)}">`
-    + `<div class="m">${esc(x.m)}</div>`
+    + `<div class="m">${esc(x.m)}${x.auto ? '<span class="auto">自動</span>' : ''}</div>`
     + `<div class="d">投入 <b>${yen(x.a)}</b>　累計投入 <b>${yen(x.cum)}</b></div>`
     + `<div class="d">市值 <b>${x.v != null ? yen(x.v) : '—'}</b>　位於預測 <b>${x.p != null ? '第 ' + x.p + ' 百分位' : '—'}</b></div></button>`
     + `<button class="btn ghost sm" data-del="${esc(x.m)}" aria-label="刪除 ${esc(x.m)}">刪除</button></div>`).join('');
@@ -268,6 +359,7 @@ function resetForm() {
   $('addTitle').textContent = '記一筆'; $('msg').textContent = '';
   autoVal = null; autoFillValue();
 }
+function resetFormIfIdle() { if ($('addTitle').textContent !== '編輯紀錄' && $('fv').value === '') resetForm(); }
 let autoVal = null;
 function autoFillValue() {
   const note = $('fnote'), mv = marketValue();
@@ -292,33 +384,65 @@ function fillSettings() {
   const s = state.settings;
   for (const k of NUM) $('s_' + k).value = s[k];
   $('s_start').value = s.start; $('s_inflation').value = +(s.inflation * 100).toFixed(2);
-  fillHoldings();
+  const a = s.auto;
+  $('a_enabled').checked = a.enabled; $('a_day').value = a.day; $('a_feeRate').value = a.feeRate;
+  $('a_feeDiscount').value = a.feeDiscount; $('a_feeMin').value = a.feeMin;
+  for (const el of $('holdBox').querySelectorAll('input')) delete el.dataset.dirty;
+  for (const el of $('autoBox').querySelectorAll('input')) delete el.dataset.dirty;
+  fillHoldings(); fillAuto();
+}
+const allCodes = () => [...new Set([...Object.keys(prices.quotes || {}), ...Object.keys(history.prices || {}), ...Object.keys(state.settings.holdings), ...Object.keys(state.settings.auto.amounts)])];
+function fillAuto() {
+  const box = $('autoBox'), amts = state.settings.auto.amounts;
+  const cur = {}; for (const el of box.querySelectorAll('input')) if (el.dataset.dirty) cur[el.dataset.code] = el.value;
+  box.textContent = '';
+  for (const c of allCodes()) {
+    const lab = document.createElement('label'), inp = document.createElement('input');
+    const nm = prices.quotes?.[c]?.name;
+    lab.append(`${c}${nm ? ' ' + nm : ''} 每月定期定額（元）`);
+    inp.type = 'number'; inp.inputMode = 'numeric'; inp.min = '0'; inp.step = '100'; inp.dataset.code = c;
+    inp.addEventListener('input', () => { inp.dataset.dirty = '1'; });
+    inp.value = cur[c] !== undefined ? cur[c] : (amts[c] ?? 0);
+    lab.append(inp); box.append(lab);
+  }
 }
 function fillHoldings() {
   const box = $('holdBox'), h = state.settings.holdings;
-  const cur = {}; for (const el of box.querySelectorAll('input')) cur[el.dataset.code] = el.value;
-  const codes = [...new Set([...Object.keys(prices.quotes || {}), ...Object.keys(h)])];
+  const cur = {}; for (const el of box.querySelectorAll('input')) if (el.dataset.dirty) cur[el.dataset.code] = el.value;
+  const codes = allCodes();
   box.textContent = '';
   for (const c of codes) {
     const lab = document.createElement('label'), inp = document.createElement('input');
     const nm = prices.quotes?.[c]?.name;
     lab.append(`${c}${nm ? ' ' + nm : ''}（股）`);
     inp.type = 'number'; inp.inputMode = 'numeric'; inp.min = '0'; inp.step = '1'; inp.dataset.code = c;
+    inp.addEventListener('input', () => { inp.dataset.dirty = '1'; });
     inp.value = cur[c] !== undefined ? cur[c] : (h[c] ?? 0);
     lab.append(inp); box.append(lab);
   }
+  $('baseNote').textContent = `上次核對：${state.settings.holdingsBase.asOf || '—'}（欄位顯示目前推算股數）`;
 }
+let forceBase = false;
+$('btnRebase').addEventListener('click', () => { forceBase = true; $('sf').requestSubmit(); forceBase = false; });
 $('sf').addEventListener('submit', e => {
   e.preventDefault();
   const o = {};
   for (const k of NUM) { if ($('s_' + k).value === '') { $('smsg').textContent = '請填寫所有欄位'; return; } o[k] = Number($('s_' + k).value); }
   o.holdings = {};
   for (const el of $('holdBox').querySelectorAll('input')) { if (el.value !== '' && !(Number(el.value) >= 0)) { $('smsg').textContent = '持有股數需為 0 以上的數字'; return; } o.holdings[el.dataset.code] = el.value === '' ? 0 : Number(el.value); }
+  const au = { enabled: $('a_enabled').checked, day: Number($('a_day').value), feeRate: Number($('a_feeRate').value), feeDiscount: Number($('a_feeDiscount').value), feeMin: Number($('a_feeMin').value), amounts: {} };
+  if (![$('a_day'), $('a_feeRate'), $('a_feeDiscount'), $('a_feeMin')].every(el => el.value !== '' && el.checkValidity()) || !Number.isInteger(au.day)) { $('smsg').textContent = '請確認扣款日（1–28）與手續費欄位'; return; }
+  for (const el of $('autoBox').querySelectorAll('input')) { if (el.value !== '' && !(Number(el.value) >= 0)) { $('smsg').textContent = '定期定額金額需為 0 以上的數字'; return; } au.amounts[el.dataset.code] = el.value === '' ? 0 : Number(el.value); }
+  o.auto = au;
+  // 持股有改動才重設核對基準（asOf = 最新資料日）；沒改就沿用，避免洗掉已推算的買進
+  const old = state.settings.holdings, base = state.settings.holdingsBase;
+  const changedHold = Object.entries(o.holdings).some(([c, n]) => n !== (Number(old[c]) || 0));
+  o.holdingsBase = changedHold || forceBase ? { asOf: latestDate() || todayStr(), shares: { ...o.holdings } } : base;
   o.start = $('s_start').value; o.inflation = Number($('s_inflation').value) / 100;
   if (!isYM(o.start) || $('s_inflation').value === '') { $('smsg').textContent = '請填寫起始月份與通膨率'; return; }
   if (o.ret <= o.age) { $('smsg').textContent = '退休年齡要大於目前年齡'; return; }
   if (o.eq < 0 || o.eq > 100) { $('smsg').textContent = '股票比重需介於 0–100'; return; }
-  state.settings = cleanSettings(o); persist(); recompute(); resetForm(); renderAll();
+  state.settings = cleanSettings(o); syncAuto(false); persist(); recompute(); resetForm(); renderAll(); fillSettings();
   $('smsg').textContent = ''; toast('設定已儲存');
 });
 
@@ -359,13 +483,13 @@ $('fileIn').addEventListener('change', async () => {
     const p = parseCSV(await f.text());
     if (!await confirmDlg(`匯入 ${p.rec.length} 筆紀錄${p.settings ? '與設定' : ''}，並取代目前的資料？`, '匯入')) return;
     state = { settings: p.settings ? cleanSettings(p.settings) : state.settings, rec: p.rec };
-    persist(); recompute(); fillSettings(); resetForm(); renderAll(); $('bmsg').textContent = '匯入完成'; toast('匯入完成');
+    syncAuto(false); persist(); recompute(); fillSettings(); resetForm(); renderAll(); $('bmsg').textContent = '匯入完成'; toast('匯入完成');
   } catch (e) { $('bmsg').textContent = '匯入失敗：' + (e.message || e); }
 });
 $('btnClear').addEventListener('click', async () => {
   if (!await confirmDlg('確定清除所有紀錄與設定？此動作無法復原。', '清除')) return;
   state = { settings: cleanSettings({}), rec: [] };
-  persist(); recompute(); fillSettings(); resetForm(); renderAll(); toast('已清除所有資料');
+  syncAuto(false); persist(); recompute(); fillSettings(); resetForm(); renderAll(); toast('已清除所有資料');
 });
 
 /* ---------- 路由 ---------- */
@@ -384,7 +508,7 @@ window.addEventListener('hashchange', route);
 
 /* ---------- 啟動 ---------- */
 $('ver').textContent = VERSION;
-recompute(); fillSettings(); resetForm(); renderAll(); route();
+syncAuto(); recompute(); fillSettings(); resetForm(); renderAll(); route();
 fetchPrices(true);
 // 註冊 service worker；偵測到新版時自動重新整理一次，App 回到前景時檢查更新
 if ('serviceWorker' in navigator) {

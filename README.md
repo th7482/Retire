@@ -27,6 +27,12 @@
 - 更改追蹤的代號：編輯 `tickers.json`（例如 `["009826", "00865B"]`）後 push。
 - 抓取失敗的代號會沿用 `prices.json` 內舊資料；離線時 App 顯示上次取得的收盤價。
 
+## 自動推算持股
+
+券商每月定期定額（預設每月 10 日，遇假日順延到下一個交易日）買進後，App 會依 `history.json` 的每日收盤價自動推算：股數 = floor((金額 − 手續費) ÷ 收盤價)，手續費 = max(最低手續費, 四捨五入(金額 × 費率 × 折扣))。推算持股 = 「核對持股」股數 + 之後每次推算的買進；每個扣款月份也會自動新增一筆標示「自動」的紀錄（手動紀錄不會被覆蓋，編輯自動紀錄後即視為手動）。
+
+推算與券商實際成交會有些微誤差（成交價、零股、費用），建議偶爾打開券商 App，到「設定 → 核對持股」輸入實際庫存並儲存，之後會從該股數繼續推算；超過 90 天未核對會提醒。`history.json` 由 GitHub Actions 與 `prices.json` 一起更新，資料不足時會自動回補近 4 個月（證交所上市代號）。
+
 ## 備份建議
 
 資料只存在這支手機的瀏覽器儲存空間，清除網站資料、換手機或刪除主畫面 App 都可能遺失。請到「設定 → 匯出備份」，用分享選單存到「檔案」或 iCloud，建議每月記完後備份一次。換機時用「匯入備份」還原。
@@ -37,7 +43,7 @@
 - `style.css`：樣式（淺色／深色模式）
 - `app.js`：介面、儲存、備份
 - `model.js`：純函式模型（模擬、百分位、重新預測、情境比較）
-- `tickers.json`、`prices.json`、`scripts/fetch_prices.py`：每日收盤價（`scripts/test_fetch_prices.py` 為離線單元測試）
+- `tickers.json`、`prices.json`、`history.json`、`scripts/fetch_prices.py`：每日收盤價（`scripts/test_fetch_prices.py` 為離線單元測試）
 - `sw.js`：離線快取（Service Worker）
 - `manifest.webmanifest`：PWA 設定
 - `make_icons.py`：產生圖示（需 Pillow），輸出 `icon-180/192/512.png`

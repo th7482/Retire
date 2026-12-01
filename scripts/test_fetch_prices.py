@@ -46,5 +46,42 @@ class T(unittest.TestCase):
         quotes, failed = f.run(["8888"], {}, fe)
         self.assertEqual(failed, ["8888"])
 
+SD = {"fields": ["日期", "成交股數", "成交金額", "開盤價", "最高價", "最低價", "收盤價", "漲跌價差", "成交筆數"],
+      "data": [["115/11/03", "1", "1", "9", "9", "9", "9.77", "+0.1", "1"],
+               ["115/11/04", "1", "1", "9", "9", "9", "1,009.50", "+0.1", "1"],
+               ["115/11/05", "0", "0", "--", "--", "--", "--", "0", "0"],
+               ["bad"]]}
+
+class H(unittest.TestCase):
+    def test_stock_day(self):
+        self.assertEqual(f.parse_stock_day(SD), {"2026-11-03": 9.77, "2026-11-04": 1009.5})
+        self.assertEqual(f.parse_stock_day({"stat": "很抱歉，沒有符合條件的資料!"}), {})
+        self.assertEqual(f.parse_stock_day(None), {})
+    def test_months(self):
+        import datetime as dt
+        self.assertEqual(f.recent_months(dt.date(2026, 1, 15)), ["202510", "202511", "202512", "202601"])
+    def test_merge(self):
+        h = {"updated": None, "prices": {"A": {"2026-11-30": 1.0}}}
+        q = {"A": {"close": 2.0, "date": "2026-11-30"}, "B": {"close": 5.0, "date": "2026-12-01"}, "C": {"close": None, "date": "x"}}
+        self.assertTrue(f.merge_history(h, q))
+        self.assertEqual(h["prices"], {"A": {"2026-11-30": 2.0}, "B": {"2026-12-01": 5.0}})
+        self.assertFalse(f.merge_history(h, q))
+    def test_backfill(self):
+        import datetime as dt
+        urls = []
+        def getter(u):
+            urls.append(u)
+            if "stockNo=BAD" in u: raise OSError("x")
+            return SD
+        sl = []
+        h = {"prices": {"A": {}, "BAD": {}, "FULL": {f"2026-01-{i:02d}": 1 for i in range(1, 29)} | {f"2026-02-{i:02d}": 1 for i in range(1, 29)} | {f"2026-03-{i:02d}": 1 for i in range(1, 5)}}}
+        self.assertTrue(f.backfill(h, ["A", "BAD", "FULL"], getter, dt.date(2026, 12, 1), sl.append))
+        self.assertEqual(h["prices"]["A"]["2026-11-03"], 9.77)
+        self.assertEqual(h["prices"]["BAD"], {})
+        self.assertEqual(len(urls), 8)
+        self.assertTrue(all("FULL" not in u for u in urls))
+        self.assertTrue(urls[0].endswith("date=20260901&stockNo=A"))
+        self.assertEqual(sl, [3] * 7)
+
 if __name__ == "__main__":
     unittest.main()
