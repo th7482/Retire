@@ -1,7 +1,7 @@
 // 退休投資：UI 與儲存
 import { DEFAULTS, mAdd, mDiff, simulate, percentile, reforecast, scenarios, CANDIDATES, AUTO_DEFAULTS, derivePurchases, estimateHoldings, autoRecords } from './model.js';
 
-const VERSION = '1.2.0';
+const VERSION = '1.2.1';
 const KEY = 'retire.v1';
 const PKEY = 'retire.prices';
 const HKEY = 'retire.history';

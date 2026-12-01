@@ -1,6 +1,6 @@
 // Service worker：離線快取。
 // 發布更動後請把 CACHE 的版本號加 1（bump CACHE when releasing changes）。
-const CACHE = 'retire-v4';
+const CACHE = 'retire-v5';
 const SHELL = ['./', './index.html', './style.css', './app.js', './model.js', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
 
 // 安裝時用 cache:'reload' 略過瀏覽器 HTTP 快取，確保抓到新版

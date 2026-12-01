@@ -60,6 +60,6 @@ th{color:var(--sub);font-weight:500}
 .mvp b,.mvs b{color:inherit}.mvt{font-size:18px;margin-top:8px}
 .up{color:#e3120b;font-weight:600}.dn{color:#0a8f3c;font-weight:600}
 @media (prefers-color-scheme:dark){.up{color:#ff6b61}.dn{color:#4cd07d}}
-.chk{display:flex;align-items:center;gap:8px}.chk input{width:auto}
+.chk{display:flex;align-items:center;gap:10px;min-height:44px}.chk input[type=checkbox]{-webkit-appearance:checkbox;appearance:auto;width:24px;height:24px;min-height:0;padding:0;margin:0;accent-color:var(--slate)}
 .auto{display:inline-block;margin-left:6px;font-size:12px;font-weight:600;padding:1px 8px;border-radius:99px;background:var(--panel);color:var(--slate);vertical-align:middle}
 .warn{color:#b45309}
