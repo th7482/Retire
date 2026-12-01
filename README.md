@@ -1,0 +1,39 @@
+# 退休投資
+
+記錄每月退休投資金額與帳戶市值的 iPhone 網頁 App（PWA）。以蒙地卡羅模擬畫出預測區間（P10–P90），對照你的實際市值，並比較 60 歲與 65 歲退休所需的每月投入。無外部相依、無需建置，資料只存在你手機的 localStorage。
+
+## 部署到 GitHub Pages
+
+1. 把本資料夾內容推到 GitHub 儲存庫（例如 `Retire`）的 `main` 分支根目錄。
+2. 到儲存庫 Settings → Pages → Build and deployment → Source 選 Deploy from branch，Branch 選 `main`、資料夾選 `/ (root)`，按 Save。
+3. 幾分鐘後即可開啟 `https://<帳號>.github.io/Retire/`。所有路徑皆為相對路徑，可放在任何子路徑。
+
+## 安裝到 iPhone
+
+用 Safari 開啟網址 → 點「分享」→「加入主畫面」。之後從主畫面圖示開啟，第一次載入後可離線使用。
+
+## 更新
+
+1. 修改檔案。
+2. 把 `sw.js` 裡的 `CACHE`（如 `retire-v1`）版本號加 1。
+3. commit 並 push。
+4. 在 iPhone 上完全關閉 App 後重新開啟（必要時再開一次）即可載入新版。
+
+## 備份建議
+
+資料只存在這支手機的瀏覽器儲存空間，清除網站資料、換手機或刪除主畫面 App 都可能遺失。請到「設定 → 匯出備份」，用分享選單存到「檔案」或 iCloud，建議每月記完後備份一次。換機時用「匯入備份」還原。
+
+## 檔案結構
+
+- `index.html`：頁面骨架（四個分頁）
+- `style.css`：樣式（淺色／深色模式）
+- `app.js`：介面、儲存、備份
+- `model.js`：純函式模型（模擬、百分位、重新預測、情境比較）
+- `sw.js`：離線快取（Service Worker）
+- `manifest.webmanifest`：PWA 設定
+- `make_icons.py`：產生圖示（需 Pillow），輸出 `icon-180/192/512.png`
+- `.nojekyll`：讓 GitHub Pages 不經 Jekyll 處理
+
+## 注意
+
+模型結果為估算，不保證報酬，也不是投資建議。

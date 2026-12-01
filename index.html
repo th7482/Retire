@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="退休投資">
+<meta name="theme-color" content="#2e6f8e">
+<meta name="color-scheme" content="light dark">
+<title>退休投資</title>
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./icon-180.png">
+<link rel="icon" href="./icon-192.png">
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<main id="app">
+  <!-- 總覽 -->
+  <section class="view" id="v-overview" data-view="overview">
+    <header class="head">
+      <span class="tag">退休投資紀錄</span>
+      <h1 id="title">—</h1>
+      <p class="lede" id="lede"></p>
+    </header>
+    <div class="kpis">
+      <div class="kpi"><b id="k1">—</b><span>累計投入</span></div>
+      <div class="kpi"><b id="k2">—</b><span>最新市值</span></div>
+      <div class="kpi"><b id="k3">—</b><span>帳面損益</span></div>
+      <div class="kpi"><b id="k4">—</b><span id="k4s">預估中位數</span></div>
+    </div>
+    <div class="fig" id="fig"><svg id="chart" role="img" aria-label="預測區間與實際紀錄"></svg><div class="tip" id="tip"></div></div>
+    <div class="legend">
+      <span><i class="sw" style="background:var(--band)"></i>預測 P10–P90</span>
+      <span><i class="sw ln" style="background:var(--slate)"></i>預測中位數</span>
+      <span><i class="sw dash"></i>計畫累計投入</span>
+      <span><i class="sw dot"></i>實際市值</span>
+      <span id="lgRf" hidden><i class="sw dash warn"></i>由最新紀錄重新預測</span>
+    </div>
+    <div class="card" id="scn">
+      <h2>情境比較：60 歲 vs 65 歲退休</h2>
+      <div id="scnBody" class="note">計算中…</div>
+    </div>
+    <p class="note">以上為隨機模擬的估算結果，不保證報酬，也不是投資建議。</p>
+  </section>
+
+  <!-- 記一筆 -->
+  <section class="view" id="v-add" data-view="add" hidden>
+    <h2 class="h2" id="addTitle">記一筆</h2>
+    <form id="f" class="card">
+      <label>月份<input type="month" id="fm" required></label>
+      <label>本月投入金額（元）<input type="number" id="fa" inputmode="numeric" min="0" step="100" required></label>
+      <label>投入後帳戶總市值（元，可留空）<input type="number" id="fv" inputmode="numeric" min="0" step="100"></label>
+      <button type="submit" class="btn">儲存這筆紀錄</button>
+      <div class="msg" id="msg" role="status"></div>
+    </form>
+    <p class="note">同一個月份再存一次會覆蓋舊紀錄。帳戶市值可以看券商 App 的「庫存總市值」。</p>
+  </section>
+
+  <!-- 紀錄 -->
+  <section class="view" id="v-records" data-view="records" hidden>
+    <h2 class="h2">紀錄</h2>
+    <div id="rows" class="list"></div>
+    <div class="empty" id="empty">還沒有紀錄。到「記一筆」填入這個月的投入金額吧。</div>
+  </section>
+
+  <!-- 設定 -->
+  <section class="view" id="v-settings" data-view="settings" hidden>
+    <h2 class="h2">設定</h2>
+    <form id="sf" class="card">
+      <label>每月計畫投入（元）<input type="number" id="s_plan" inputmode="numeric" min="0" step="1000"></label>
+      <label>起始資產（元）<input type="number" id="s_init" inputmode="numeric" min="0" step="10000"></label>
+      <label>起始月份<input type="month" id="s_start"></label>
+      <label>目前年齡<input type="number" id="s_age" inputmode="numeric" min="18" max="80"></label>
+      <label>退休年齡<input type="number" id="s_ret" inputmode="numeric" min="30" max="85"></label>
+      <label>股票比重（%）<input type="number" id="s_eq" inputmode="numeric" min="0" max="100" step="5"></label>
+      <label>勞保年金／月（元）<input type="number" id="s_laborIns" inputmode="numeric" min="0" step="100"></label>
+      <label>勞保請領年齡<input type="number" id="s_laborInsAge" inputmode="numeric" min="55" max="75"></label>
+      <label>勞退月退休金（元）<input type="number" id="s_laborPension" inputmode="numeric" min="0" step="100"></label>
+      <label>勞退請領年齡<input type="number" id="s_laborPensionAge" inputmode="numeric" min="55" max="75"></label>
+      <label>每月生活費（元，今日幣值）<input type="number" id="s_expense" inputmode="numeric" min="0" step="1000"></label>
+      <label>通膨率（%）<input type="number" id="s_inflation" inputmode="decimal" min="0" max="10" step="0.1"></label>
+      <button type="submit" class="btn">儲存設定</button>
+      <div class="msg" id="smsg" role="status"></div>
+    </form>
+    <p class="note">模型：股票年報酬 7%、波動 16%；債券 3.5%、波動 6%（已含通膨，屬名目金額）；年成本 0.5%；退休前 10 年股票比重逐步降低最多 20 個百分點；隨機模擬 2,000 次。勞保視為今日幣值，勞退為請領年齡的名目金額；退休金需求以 4% 提領法估算。</p>
+
+    <div class="card">
+      <h2>備份</h2>
+      <div class="row2">
+        <button type="button" class="btn ghost" id="btnExport">匯出備份</button>
+        <button type="button" class="btn ghost" id="btnImport">匯入備份</button>
+      </div>
+      <input type="file" id="fileIn" accept=".csv,text/csv,text/plain" hidden>
+      <div class="msg" id="bmsg" role="status"></div>
+      <p class="note">建議每個月記完後匯出一次，存到「檔案」或 iCloud。</p>
+      <button type="button" class="btn danger" id="btnClear">清除所有資料</button>
+    </div>
+    <p class="note ctr">退休投資 版本 <span id="ver"></span></p>
+  </section>
+</main>
+
+<nav class="tabbar" id="tabbar" aria-label="主選單">
+  <a href="#overview" data-tab="overview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18M5 16l4-5 4 3 6-8"/></svg><span>總覽</span></a>
+  <a href="#add" data-tab="add"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg><span>記一筆</span></a>
+  <a href="#records" data-tab="records"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg><span>紀錄</span></a>
+  <a href="#settings" data-tab="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg><span>設定</span></a>
+</nav>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="dlg" id="dlg" hidden><div class="box" role="alertdialog" aria-modal="true"><p id="dlgText"></p><div class="row2"><button class="btn ghost" id="dlgNo">取消</button><button class="btn" id="dlgYes">確定</button></div></div></div>
+
+<script type="module" src="./app.js"></script>
+</body>
+</html>
