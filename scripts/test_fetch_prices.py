@@ -78,10 +78,18 @@ class H(unittest.TestCase):
         self.assertTrue(f.backfill(h, ["A", "BAD", "FULL"], getter, dt.date(2026, 12, 1), sl.append))
         self.assertEqual(h["prices"]["A"]["2026-11-03"], 9.77)
         self.assertEqual(h["prices"]["BAD"], {})
-        self.assertEqual(len(urls), 8)
-        self.assertTrue(all("FULL" not in u for u in urls))
+        # A、BAD 各回補 4 個月；FULL 資料已足夠，只抓本月
+        self.assertEqual(len(urls), 9)
+        self.assertEqual([u for u in urls if "FULL" in u], [f.STOCK_DAY_URL.format(ym="202612", code="FULL")])
         self.assertTrue(urls[0].endswith("date=20260901&stockNo=A"))
-        self.assertEqual(sl, [3] * 7)
+        self.assertEqual(sl, [3] * 8)
+
+    def test_newest_from_history(self):
+        q = {"A": {"name": "a", "close": 9.85, "change": 0.08, "date": "2026-11-30", "source": "twse"}}
+        h = {"prices": {"A": {"2026-11-30": 9.85, "2026-12-01": 9.91}}}
+        out = f.newest_from_history(q, h)["A"]
+        self.assertEqual((out["close"], out["date"], out["change"]), (9.91, "2026-12-01", 0.06))
+        self.assertEqual(f.newest_from_history(q, {"prices": {"A": {"2026-11-30": 9.85}}})["A"], q["A"])
 
 if __name__ == "__main__":
     unittest.main()

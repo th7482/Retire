@@ -203,9 +203,9 @@ def backfill(history, codes, getter=http_json, today=None, sleep=time.sleep):
     prices = history.setdefault("prices", {})
     for code in codes:
         d = prices.setdefault(code, {})
-        if len(d) >= MIN_HISTORY:
-            continue
-        for ym in recent_months(today):
+        # 資料足夠時只抓本月（證交所 OpenAPI 常晚一天更新，STOCK_DAY 當晚就有當日收盤）
+        months = recent_months(today) if len(d) < MIN_HISTORY else recent_months(today)[-1:]
+        for ym in months:
             if not first:
                 sleep(3)
             first = False
@@ -241,7 +241,24 @@ def update_history(codes, quotes, path, getter=http_json):
         history["updated"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         path.write_text(json.dumps(history, ensure_ascii=False, indent=1) + "\n", "utf-8")
         print("已更新 history.json")
-    return changed
+    return changed, history
+
+
+def newest_from_history(quotes, history):
+    """若 history 裡有比 quotes 更新的日期，改用 history 最新收盤價（漲跌 = 與前一交易日差）。"""
+    out = dict(quotes)
+    for code, series in history.get("prices", {}).items():
+        if not series:
+            continue
+        dates = sorted(series)
+        last = dates[-1]
+        q = out.get(code) or {}
+        if q.get("date") and q["date"] >= last:
+            continue
+        prev = series[dates[-2]] if len(dates) > 1 else None
+        change = round(series[last] - prev, 4) if prev is not None else None
+        out[code] = _quote(q.get("name"), series[last], change, last, "twse_day")
+    return out
 
 
 def main():
@@ -256,7 +273,8 @@ def main():
         print("錯誤：所有代號皆失敗且無舊資料", file=sys.stderr)
         return 1
     try:
-        update_history(codes, quotes, ROOT / "history.json")
+        _, history = update_history(codes, quotes, ROOT / "history.json")
+        quotes = newest_from_history(quotes, history)
     except Exception as e:  # noqa: BLE001
         print(f"警告：history.json 更新失敗：{e}", file=sys.stderr)
     if previous and quotes == previous and path.exists():
