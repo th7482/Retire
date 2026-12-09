@@ -1,19 +1,19 @@
 {
-  "updated": "2026-12-08T22:00:45Z",
+  "updated": "2026-12-09T11:31:23Z",
   "quotes": {
     "009826": {
       "name": "貝萊德世界股票",
-      "close": 9.79,
-      "change": -0.05,
-      "date": "2026-12-08",
-      "source": "twse"
+      "close": 9.76,
+      "change": -0.03,
+      "date": "2026-12-09",
+      "source": "twse_day"
     },
     "00865B": {
       "name": "國泰US短期公債",
-      "close": 51.0,
-      "change": -0.05,
-      "date": "2026-12-08",
-      "source": "twse"
+      "close": 51.1,
+      "change": 0.1,
+      "date": "2026-12-09",
+      "source": "twse_day"
     }
   }
 }
